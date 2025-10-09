@@ -257,7 +257,7 @@ def train_model():
     trainer = Trainer(
         deterministic=True,
         callbacks=[checkpoint_callback, test_callback],
-        max_epochs=1,  # Set desired number of epochs
+        max_epochs=50,  # Set desired number of epochs
         devices=1,
         accelerator="gpu",
         logger=logger,
@@ -328,7 +328,7 @@ def parse_arguments():
     parser.add_argument("--reduce_rate", type=float, default=0.99, help="Reduction rate for certain schedulers.")
     
     # Loss and Regularization
-    parser.add_argument("--entropy_weight", type=float, default=1e-7, help="Weight for the entropy term in the loss.")
+    parser.add_argument("--entropy_weight", type=float, default=1e-5, help="Weight for the entropy term in the loss.")
     parser.add_argument("--budget", type=str, default="exp", help="Certainty budget function.")
     parser.add_argument("--bound", type=int, default=30, help="Bound for the budget function.")
     parser.add_argument("--lambda1", type=float, default=0.1, help="Lambda1 regularization weight.")
