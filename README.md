@@ -73,7 +73,7 @@ wget -O essential_all_data_pert_genes.pkl "https://dataverse.harvard.edu/api/acc
 
 ### 2\. Get Gene Embeddings
 
-We use pre-trained gene embeddings from scGPT. For your convenience, we've pre-calculated these for the demo data. Please download them from [this Google Drive link](https://drive.google.com/file/d/1hNZ80KvOVOPnIyLi5PLkY_qWW_ZR9II-/view?usp=drive_link) and place the file in the `data/` folder.
+We use pre-trained gene embeddings from scGPT. For your convenience, we've pre-calculated these for the demo data. Please download them from [this Google Drive link](https://drive.google.com/file/d/1hNZ80KvOVOPnIyLi5PLkY_qWW_ZR9II-/view?usp=drive_link) and place the file in the `data/` folder. We extract gene embeddings based on the methods in this [repository](https://github.com/const-ae/linear_perturbation_prediction-Paper/tree/main/benchmark/src). To experiment with other scLLMs, you can use this as a reference.
 
 ### 3\. Define Data Splits
 
