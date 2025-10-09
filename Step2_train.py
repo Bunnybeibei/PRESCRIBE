@@ -159,7 +159,7 @@ def create_main_trainer_module(args, model, pert_data):
             model=model,
             learning_rate_decay=True,
             learning_rate=args.lr,
-            entropy_weight=args.entropy_weight,
+            lam1=args.lam1,
             scheduler=args.scheduler,
             interval=args.interval,
             change_step=args.change_step,
@@ -167,8 +167,8 @@ def create_main_trainer_module(args, model, pert_data):
             patience=3,
             warmup_steps=args.warmup_steps,
             warmup_max_steps=args.warmup_max_steps,
-            lambda2=args.lambda2,
-            lambda1=args.lambda1,
+            lam3=args.lam3,
+            lam2=args.lam2,
             save_value_only=False,
             data_name=args.data_name,
             adata=pert_data.adata,
@@ -202,8 +202,8 @@ def analyze_and_log_results(args, test_res, pert_data, time_per_epoch):
 
     # Log results to a file
     log_content = (
-        f"lambda1: {args.lambda1}, lambda2: {args.lambda2}, "
-        f"entropy_weight: {args.entropy_weight}, budget: {args.budget}\n"
+        f"lam2: {args.lam2}, lam3: {args.lam3}, "
+        f"lam1: {args.lam1}, budget: {args.budget}\n"
         f"Pearson_delta: {deeper_res['pearson_delta'].mean():.4f}, "
         f"pearson_delta_top20_de: {deeper_res['pearson_delta_top20_de'].mean():.4f}, "
         f"frac_correct_direction_all: {deeper_res['frac_correct_direction_all'].mean():.4f}, "
@@ -328,11 +328,11 @@ def parse_arguments():
     parser.add_argument("--reduce_rate", type=float, default=0.99, help="Reduction rate for certain schedulers.")
     
     # Loss and Regularization
-    parser.add_argument("--entropy_weight", type=float, default=1e-5, help="Weight for the entropy term in the loss.")
+    parser.add_argument("--lam1", type=float, default=1e-7, help="Weight for the entropy term in the loss.")
     parser.add_argument("--budget", type=str, default="exp", help="Certainty budget function.")
     parser.add_argument("--bound", type=int, default=30, help="Bound for the budget function.")
-    parser.add_argument("--lambda1", type=float, default=0.1, help="Lambda1 regularization weight.")
-    parser.add_argument("--lambda2", type=float, default=1e-5, help="Lambda2 regularization weight.")
+    parser.add_argument("--lam2", type=float, default=0.1, help="lam2 regularization weight.")
+    parser.add_argument("--lam3", type=float, default=1e-5, help="lam3 regularization weight.")
 
     # Warmup Hyperparameters
     parser.add_argument("--warmup_lr", type=float, default=1e-3, help="Learning rate for the warmup phase.")

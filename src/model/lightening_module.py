@@ -108,15 +108,15 @@ class NaturalPosteriorNetworkLightningModule(pl.LightningModule):
         self,
         model: PRESCRIBE,
         learning_rate: float = 1e-3,
-        entropy_weight: float = 1e-7,
+        lam1: float = 1e-7,
         data_name: str = "norman",
         scheduler: str = "plateau",
         interval: str = "epoch",
         change_step: int = 10,
         reduce_rate: float = 0.25,
         patience: int = 10,
-        lambda1: float = 0.01,
-        lambda2: float = 0.01,
+        lam2: float = 0.01,
+        lam3: float = 0.01,
         save_value_only: bool = True,
         adata: sc.AnnData = None,
         control_gene: Optional[str] = None,
@@ -133,14 +133,14 @@ class NaturalPosteriorNetworkLightningModule(pl.LightningModule):
         self.model = model
         
         # --- Loss Functions ---
-        self.loss = BayesianLoss(entropy_weight)
+        self.loss = BayesianLoss(lam1)
         self.rank_loss = ListMLELoss()
         
         # --- Data reconstruction helpers ---
         # Note: Loading data within __init__ is not standard practice.
         # It's better to handle data in a LightningDataModule.
         try:
-            data = sc.read_h5ad(f"data/{data_name}/perturb_processed.h5ad")
+            data = sc.read_h5ad(f"/mnt/sdb/BEI_DATA/{data_name}/perturb_processed.h5ad")
             self.components_ = torch.from_numpy(data.uns["pca_components"])
             self.mean_ = torch.from_numpy(data.uns["pca_mean"])
         except FileNotFoundError:
@@ -254,7 +254,7 @@ class NaturalPosteriorNetworkLightningModule(pl.LightningModule):
         self.log("train/lr", self.optimizers().param_groups[0]["lr"])
 
         # Final combined loss
-        return loss + self.hparams.lambda1 * loss3 - self.hparams.lambda2 * loss4
+        return loss + self.hparams.lam2 * loss3 - self.hparams.lam3 * loss4
 
     def validation_step(self, batch: Batch, _batch_idx: int) -> None:
         """Performs a single validation step."""

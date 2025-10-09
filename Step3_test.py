@@ -189,9 +189,9 @@ def parse_arguments():
     parser.add_argument("--latent_dim", type=int, default=64, help="Dimension of the latent space.")
     parser.add_argument("--output_dim", type=int, default=10, help="Dimension of the model output.")
     parser.add_argument("--budget", type=str, default="exp", help="Certainty budget function.")
-    parser.add_argument("--lambda1", type=float, default=0.1, help="Lambda1 regularization weight (for logging).")
-    parser.add_argument("--lambda2", type=float, default=1e-5, help="Lambda2 regularization weight (for logging).")
-    parser.add_argument("--entropy_weight", type=float, default=1e-7, help="Entropy weight (for logging).")
+    parser.add_argument("--lam2", type=float, default=0.1, help="lam2 regularization weight (for logging).")
+    parser.add_argument("--lam3", type=float, default=1e-5, help="lam3 regularization weight (for logging).")
+    parser.add_argument("--lam1", type=float, default=1e-7, help="Entropy weight (for logging).")
 
     return parser.parse_args()
 
