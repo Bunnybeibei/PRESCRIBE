@@ -233,13 +233,13 @@ class NormalWishartPrior(ConjugatePrior):
             scale_matrix = torch.eye(N)
         else:
             chi_1 = (
-                torch.from_numpy(np.load(f"/mnt/sdb/BEI_DATA/{data_name}/data_pyg/mean.npy"))
+                torch.from_numpy(np.load(f"data/{data_name}/data_pyg/mean.npy"))
                 .unsqueeze(1)
                 .float()
                 .cuda(0)
             )
             scale_matrix = (
-                torch.from_numpy(np.load(f"/mnt/sdb/BEI_DATA/{data_name}/data_pyg/cov.npy"))
+                torch.from_numpy(np.load(f"data/{data_name}/data_pyg/cov.npy"))
                 .float()
                 .cuda(0)
             )

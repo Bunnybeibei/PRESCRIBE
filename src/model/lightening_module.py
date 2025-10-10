@@ -143,7 +143,7 @@ class NaturalPosteriorNetworkLightningModule(pl.LightningModule):
 
         self.control_gene = control_gene
         
-        data = sc.read_h5ad(f"/mnt/sdb/BEI_DATA/{data_name}/perturb_processed.h5ad")
+        data = sc.read_h5ad(f"data/{data_name}/perturb_processed.h5ad")
         self.components_ = torch.from_numpy(data.uns["pca_components"])
         self.mean_ = torch.from_numpy(data.uns["pca_mean"])
         self.reconstruct_data = lambda x: x @ self.components_.to(x.device) + self.mean_.to(x.device)
