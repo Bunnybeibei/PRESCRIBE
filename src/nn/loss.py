@@ -55,15 +55,15 @@ class BayesianLoss(nn.Module):
     where the first term is NLL and the second is the entropy regularizer.
     """
 
-    def __init__(self, entropy_weight: float = 0.0, reduction: Reduction = "mean"):
+    def __init__(self, lam1: float = 0.0, reduction: Reduction = "mean"):
         """
         Args:
-            entropy_weight: The weight (λ) for the entropy regularizer. A higher
+            lam1: The weight (λ) for the entropy regularizer. A higher
                             weight encourages a more uncertain (higher entropy) posterior.
             reduction: The reduction method to apply to the final loss: 'mean', 'sum', or 'none'.
         """
         super().__init__()
-        self.entropy_weight = entropy_weight
+        self.lam1 = lam1
         self.reduction = reduction
 
     def forward(
@@ -94,9 +94,9 @@ class BayesianLoss(nn.Module):
 
         # Combine NLL and entropy to get the final loss
         if mae_weight is not None:
-            loss = nll - self.entropy_weight * mae_weight * entropy
+            loss = nll - self.lam1 * mae_weight * entropy
         else:
-            loss = nll - self.entropy_weight * entropy
+            loss = nll - self.lam1 * entropy
 
         # Apply mask if provided to filter elements
         if train_mask is not None:

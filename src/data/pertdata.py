@@ -113,7 +113,7 @@ def Get_Graph(
 
 def _prepare_norman_split(pert_data: PertData, seed: int) -> None:
     """Handles the specific data splitting logic for the 'norman' dataset."""
-    split_file = Path(f"data/{pert_data.dataset_name}/set2conditions_{seed}.pkl")
+    split_file = Path(f"/mnt/sdb/BEI_DATA/{pert_data.dataset_name}/set2conditions_{seed}.pkl")
 
     if not split_file.exists():
         print(f"Creating new split for 'norman' dataset with seed {seed}...")
@@ -178,7 +178,7 @@ def LoadData(
     if backbone and not processed_path.is_dir():
         # --- Preprocessing Workflow (with Backbone) ---
         print(f"Processing data '{data_name}' for backbone '{backbone}'...")
-        pert_data = PertData("data/")
+        pert_data = PertData("/mnt/sdb/BEI_DATA/")
         pert_data.load(data_name=data_name)
 
         # Ensure required metadata columns exist.
@@ -209,7 +209,7 @@ def LoadData(
     else:
         # --- Standard Loading Workflow ---
         print(f"Loading data '{data_name}'...")
-        pert_data = PertData("data/")
+        pert_data = PertData("/mnt/sdb/BEI_DATA/")
         pert_data.load(data_name=data_name)
 
     # --- Data Splitting ---

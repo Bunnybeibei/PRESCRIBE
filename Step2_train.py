@@ -188,7 +188,6 @@ def analyze_and_log_results(args, test_res, pert_data, time_per_epoch):
         deeper_res.loc[pert, "ale"] = test_res["aleatoric_conf"][mask].mean()
 
     deeper_res["n"] = 2 * deeper_res["epi"] + deeper_res["ale"]
-    ece = calculate_ece(deeper_res['pearson_delta'], deeper_res['n'])
     
     # Calculate correlations and confusion matrix
     deeper_res["n_rank"] = deeper_res["n"].rank()
@@ -210,7 +209,6 @@ def analyze_and_log_results(args, test_res, pert_data, time_per_epoch):
         f"frac_correct_direction_20: {deeper_res['frac_correct_direction_20'].mean():.4f}\n"
         f"SPCC: {spcc.correlation:.4f}, p-value: {spcc.pvalue:.4f}, accuracy: {accuracy:.4f}, "
         f"confusion_matrix: {conf_matrix}\n"
-        f"ECE: {ece:.4f}\n"
         f"Training time per epoch: {time_per_epoch:.2f} seconds\n\n"
     )
 

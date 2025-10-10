@@ -1,339 +1,355 @@
-# pylint: disable=abstract-method
-from typing import Any, Dict, List, Tuple, Optional
-
+from typing import Any, cast, Dict, List, Tuple
 import lightning.pytorch as pl
-import numpy as np
-import scanpy as sc
 import torch
 from lightning.pytorch.callbacks import EarlyStopping
-from torch import optim
 from transformers import get_scheduler
-
+from torch import optim
 import src.distributions as D
-from src.nn import PRESCRIBE, BayesianLoss
+from src.nn import BayesianLoss, PRESCRIBE
+import numpy as np
 from src.nn.loss import ListMLELoss
+import scanpy as sc
+import pandas as pd
 
-# Define a type alias for a batch of data
 Batch = Tuple[torch.Tensor, torch.Tensor]
 
-# --- Custom Callbacks ---
 
 class PositiveJudgeStopping(EarlyStopping):
-    """
-    A custom EarlyStopping callback that stops training if the 'train/log_prob'
-    metric becomes positive. This can be a sign of model divergence, especially
-    in models like normalizing flows.
-    """
-    def on_train_batch_end(
-        self,
-        trainer: pl.Trainer,
-        pl_module: pl.LightningModule,
-        outputs: Any,
-        batch: Any,
-        batch_idx: int,
-    ) -> None:
-        """Checks the log probability at the end of each training batch."""
-        current_log_prob = trainer.callback_metrics.get("train/log_prob")
+    def on_train_batch_end(self, trainer, pl_module, outputs, batch, batch_idx):
+        current_log_prob = trainer.callback_metrics.get("train/log_prob", None)
 
         if current_log_prob is not None and current_log_prob > 0:
-            print(f"Early stopping triggered at epoch {trainer.current_epoch}: train/log_prob > 0")
+            print("Early stopping triggered: train/log_prob > 0")
             self.stopped_epoch = trainer.current_epoch
             trainer.should_stop = True
 
 
 class EvidenceCallback(pl.Callback):
-    """
-    A callback to collect and aggregate detailed model outputs during the test phase,
-    such as epistemic and aleatoric confidence, along with other specified metrics.
-    """
-    def __init__(self, metrics_names: Optional[List[str]] = None):
-        super().__init__()
-        self.metrics_names = metrics_names if metrics_names is not None else []
+    def __init__(self, metrics_names: List = []):
+        super(EvidenceCallback, self).__init__()
+        self.metrics_names = metrics_names
+        self.recorded_vars = {name: [] for name in self.metrics_names}
         self.result = {}
-        self._reset_state()
-
-    def on_test_start(self, trainer: pl.Trainer, pl_module: pl.LightningModule) -> None:
-        """Resets state at the beginning of the test phase."""
-        self._reset_state()
+        self._init_params()
 
     def on_test_batch_end(
         self,
-        trainer: pl.Trainer,
-        pl_module: pl.LightningModule,
-        outputs: Tuple,
-        batch: Any,
-        batch_idx: int,
+        trainer,
+        pl_module,
+        outputs,
+        batch,
+        batch_idx,
         dataloader_idx: int = 0,
-    ) -> None:
-        """Collects data from each test batch."""
+    ):
         (epistemic_conf, aleatoric_conf), pert, metrics = outputs
 
         self.epistemic_conf.extend(epistemic_conf.detach().cpu().numpy())
         self.aleatoric_conf.extend(aleatoric_conf.detach().cpu().numpy())
-        self.pert_cats.extend(pert)
+        self.pert_idxes.extend([gene for gene in pert])
 
-        for name, value in zip(self.metrics_names, metrics):
-            if value is not None:
-                self.recorded_vars[name].extend(value.detach().cpu().numpy())
+        if len(self.metrics_names) > 0:
+            for name, value in zip(self.metrics_names, metrics):
+                if value is not None:
+                    self.recorded_vars[name].extend(value.detach().cpu().numpy())
 
-    def on_test_epoch_end(self, trainer: pl.Trainer, pl_module: pl.LightningModule) -> None:
-        """Aggregates and finalizes all collected data at the end of the test epoch."""
-        # Aggregate all collected metrics into a single results dictionary
-        self.result = {
-            "epistemic_conf": np.array(self.epistemic_conf),
-            "aleatoric_conf": np.array(self.aleatoric_conf),
-            "pert_cat": np.array(self.pert_cats),
-        }
-        
-        for name, values in self.recorded_vars.items():
-            if values:
-                self.result[name] = np.stack(values)
+    def on_test_epoch_end(self, trainer, pl_module):
 
-    def _reset_state(self) -> None:
-        """Initializes or resets the internal state variables."""
-        self.epistemic_conf: List[np.ndarray] = []
-        self.aleatoric_conf: List[np.ndarray] = []
-        self.pert_cats: List[str] = []
-        self.recorded_vars: Dict[str, List[np.ndarray]] = {name: [] for name in self.metrics_names}
+        self.epistemic_conf = torch.Tensor(self.epistemic_conf)
+        self.aleatoric_conf = torch.Tensor(self.aleatoric_conf)
+        if len(self.metrics_names) > 0:
+            for name in self.metrics_names:
+                self.recorded_vars[name] = torch.from_numpy(
+                    np.stack(self.recorded_vars[name])
+                )
+
+        self.result["pert_cat"] = np.array(self.pert_idxes)
+        # Combine self.result and self.recorded_vars
+        self.result.update(self.recorded_vars)
+        self.result["epistemic_conf"] = self.epistemic_conf
+        self.result["aleatoric_conf"] = self.aleatoric_conf
+        # Change item to numpy
+        for key in self.result:
+            if isinstance(self.result[key], torch.Tensor):
+                self.result[key] = self.result[key].cpu().numpy()
+
+    def _init_params(self):
+        self.epistemic_conf = []
+        self.aleatoric_conf = []
+        self.pert_idxes = []
+        self.unc_results_test = {}
         self.result = {}
+        self.recorded_vars = {name: [] for name in self.metrics_names}
 
-
-# --- Main Lightning Module ---
 
 class NaturalPosteriorNetworkLightningModule(pl.LightningModule):
     """
-    Lightning module for training and evaluating the PRESCRIBE model.
+    Lightning module for training and evaluating NatPN.
     """
+
     def __init__(
         self,
         model: PRESCRIBE,
         learning_rate: float = 1e-3,
+        learning_rate_decay: bool = False,
         lam1: float = 1e-7,
         data_name: str = "norman",
+        transformer: Any = None,
         scheduler: str = "plateau",
         interval: str = "epoch",
         change_step: int = 10,
         reduce_rate: float = 0.25,
         patience: int = 10,
-        lam2: float = 0.01,
-        lam3: float = 0.01,
-        save_value_only: bool = True,
-        adata: sc.AnnData = None,
-        control_gene: Optional[str] = None,
-        # Unused hparams, kept for compatibility
-        learning_rate_decay: bool = False,
         warmup_steps: int = 512,
         warmup_max_steps: int = 8000,
-        transformer: Any = None,
+        lam3: float = 0.01,
+        lam2: float = 0.01,
+        save_value_only: bool = True,
+        adata: sc.AnnData = None,
+        control_gene: str = None,
     ):
+        """
+        Args:
+            model: The model to train or evaluate. If training, this *must* be a
+                :class:`PRESCRIBE`.
+            learning_rate: The learning rate to use for the Adam optimizer.
+            learning_rate_decay: Whether to use learning rate decay. If set to ``True``, the
+                learning rate schedule is implemented using
+                :class:`~torch.optim.lr_scheduler.ReduceLROnPlateau`.
+            lam1: The weight of the entropy regularizer in the Bayesian loss.
+        """
         super(NaturalPosteriorNetworkLightningModule, self).__init__()
-        # `ignore_args` is used to prevent these from being saved as hparams,
-        # as they might not be serializable or are large objects.
         self.save_hyperparameters()
         self.model = model
-        
-        # --- Loss Functions ---
+        self.learning_rate = learning_rate
+        self.learning_rate_decay = learning_rate_decay
         self.loss = BayesianLoss(lam1)
-        self.rank_loss = ListMLELoss()
+        self.lam2 = lam2
+        self.lam3 = lam3
+
+        # We have continuous output
+        self.output = "continuous"
+
+        self.transformer = transformer
+
+        self.scheduler = scheduler
+        self.interval = interval
+        self.change_step = change_step
+        self.reduce_rate = reduce_rate
+
+        self.patience = patience
+
+        self.warmup_steps = warmup_steps
+        self.warmup_max_steps = warmup_max_steps
+
+        self.control_gene = control_gene
         
-        # --- Data reconstruction helpers ---
-        # Note: Loading data within __init__ is not standard practice.
-        # It's better to handle data in a LightningDataModule.
-        try:
-            data = sc.read_h5ad(f"/mnt/sdb/BEI_DATA/{data_name}/perturb_processed.h5ad")
-            self.components_ = torch.from_numpy(data.uns["pca_components"])
-            self.mean_ = torch.from_numpy(data.uns["pca_mean"])
-        except FileNotFoundError:
-            print(f"Warning: PCA data for '{data_name}' not found. Reconstruction will fail.")
-            self.components_ = torch.empty(0)
-            self.mean_ = torch.empty(0)
-            
+        data = sc.read_h5ad(f"/mnt/sdb/BEI_DATA/{data_name}/perturb_processed.h5ad")
+        self.components_ = torch.from_numpy(data.uns["pca_components"])
+        self.mean_ = torch.from_numpy(data.uns["pca_mean"])
+        self.reconstruct_data = lambda x: x @ self.components_.to(x.device) + self.mean_.to(x.device)
+
+        self.rank_loss = ListMLELoss()
         self.adata = adata
 
-    def reconstruct_data(self, x: torch.Tensor) -> torch.Tensor:
-        """Reconstructs data from PCA space to original gene expression space."""
-        return x @ self.components_.to(x.device) + self.mean_.to(x.device)
+        # self.automatic_optimization = False
 
     def configure_optimizers(self) -> Dict[str, Any]:
-        """Configures the optimizer and learning rate scheduler."""
         optimizer = optim.Adam(
-            self.model.parameters(), lr=self.hparams.learning_rate, weight_decay=1e-5
+            self.model.parameters(), lr=self.learning_rate, weight_decay=1e-5
         )
 
-        if self.hparams.scheduler == "plateau":
-            scheduler = optim.lr_scheduler.ReduceLROnPlateau(
-                optimizer,
-                mode='min',
-                factor=self.hparams.reduce_rate,
-                patience=self.hparams.change_step,
-            )
-            monitor = "val/nll"
-        else: # Defaulting to cosine or other transformer schedulers
-            scheduler = get_scheduler(
-                name="cosine_with_restarts",
-                optimizer=optimizer,
-                num_warmup_steps=self.hparams.warmup_steps,
-                num_training_steps=self.trainer.estimated_stepping_batches,
-            )
-            monitor = "train/nll" # Cosine scheduler steps with the training loss
+        if self.scheduler == "plateau":
+            name = "reduce_lr_on_plateau"
+            schedule_dict = {
+                "factor": self.reduce_rate,
+                "patience": self.change_step,
+                "threshold": 1e-4,
+                "min_lr": 1e-6,
+            }
+        elif self.scheduler == "cosine":
+            name = "cosine_with_min_lr"
+            schedule_dict = {"min_lr": 1e-6}
+        else:
+            name = "linear"
+            schedule_dict = {}
+        scheduler = get_scheduler(
+            name=name,
+            optimizer=optimizer,
+            scheduler_specific_kwargs=schedule_dict,
+        )
 
-        return {
+        optimizers = {
             "optimizer": optimizer,
             "lr_scheduler": {
                 "scheduler": scheduler,
-                "monitor": monitor,
-                "interval": self.hparams.interval,
+                "monitor": "train/nll" if self.interval == "step" else "val/nll",
+                "interval": self.interval,
                 "frequency": 1,
             },
         }
 
+        return optimizers
+
     def configure_callbacks(self) -> List[pl.Callback]:
-        """Configures model callbacks."""
         return [
             EarlyStopping(
                 "val/loss",
                 min_delta=1e-3,
-                patience=self.hparams.patience,
+                patience=self.patience,
                 verbose=True,
                 mode="min",
             )
         ]
 
-    def _shared_step(self, batch: Batch) -> Dict[str, Any]:
-        """Performs a forward pass and computes the base loss, shared across stages."""
-        y_pred, log_prob = self.model(batch)
-        
-        # Create a mask to exclude control samples from certain loss calculations
-        ctrl_mask = [p != [-1] for p in batch.pert_idx]
-        if self.hparams.control_gene is not None:
-            ctrl_mask2 = [p != self.hparams.control_gene for p in batch.pert]
-            ctrl_mask = [a and b for a, b in zip(ctrl_mask, ctrl_mask2)]
-            
-        loss, nll, entropy = self.loss(y_pred, batch.y_pca, train_mask=ctrl_mask)
-        
-        return {
-            "y_pred": y_pred,
-            "log_prob": log_prob,
-            "loss": loss,
-            "nll": nll,
-            "entropy": entropy,
-            "ctrl_mask": ctrl_mask,
-        }
-
     def training_step(self, batch: Batch, _batch_idx: int) -> torch.Tensor:
-        """Performs a single training step."""
-        step_outputs = self._shared_step(batch)
-        y_pred = step_outputs["y_pred"]
-        loss, nll, entropy, log_prob = step_outputs["loss"], step_outputs["nll"], step_outputs["entropy"], step_outputs["log_prob"]
-        ctrl_mask = step_outputs["ctrl_mask"]
-        
-        # --- Custom training losses ---
+
+        # Compute the loss
+        y_pred, log_prob = self.model(batch)
+
+        ctrl_mask = [p != [-1] for p in batch.pert_idx]
+        if self.control_gene is not None:
+            ctrl_mask2 = [p != self.control_gene for p in batch.pert]
+            ctrl_mask = [a and b for a, b in zip(ctrl_mask, ctrl_mask2)]
         mae_weight = torch.norm(y_pred.maximum_a_posteriori().loc - batch.y_pca, dim=-1)
-        
-        # Loss 3: Ranking loss on pseudo-epistemic distance
+        # mae_weight = None
+        loss, nll, entropy = self.loss.forward(
+            y_pred, batch.y_pca, train_mask=ctrl_mask, mae_weight=mae_weight
+        )
+
+        # Reconstruction loss ##############################################
+        # Small self-distance acceleration entropy reduction
         pesudo_e_distance = 2 * y_pred.nu - y_pred.maximum_a_posteriori().entropy()
         loss3 = self.rank_loss(
             scores=pesudo_e_distance[ctrl_mask], relevance=batch.y_n[ctrl_mask]
         )
-        
-        # Loss 4: Term to push nu values based on reconstruction error
-        nu_term = torch.log(y_pred.nu - 10 + 1e-10) - torch.log(20 - y_pred.nu + 1e-10)
-        loss4 = torch.mean((mae_weight * nu_term)[ctrl_mask])
+        # Large pairwise distance acceleration evidence increase
+        loss4 = (
+            (
+                mae_weight
+                * (
+                    torch.log(y_pred.nu - 10 + 1e-10)
+                    - torch.log(20 - y_pred.nu + 1e-10)
+                )
+            )
+            if mae_weight is not None
+            else (torch.log(y_pred.nu - 10 + 1e-10) - torch.log(20 - y_pred.nu + 1e-10))
+        )
+        loss4 = torch.mean(loss4[ctrl_mask])
+        ####################################################################
 
-        # --- Logging ---
-        self.log_dict({
-            "train/loss": loss,
-            "train/log_prob": log_prob.mean(),
-            "train/nll": nll,
-            "train/entropy": entropy,
-            "train/loss3_rank": loss3,
-            "train/loss4_nu": loss4,
-            "train/nu": y_pred.nu[ctrl_mask].mean(),
-            "train/aleatoric": y_pred.maximum_a_posteriori().entropy()[ctrl_mask].mean(),
-        }, prog_bar=True)
-        self.log("train/lr", self.optimizers().param_groups[0]["lr"])
+        # Document the loss and log probability
+        self.log("train/loss", loss, prog_bar=True)
+        self.log("train/log_prob", log_prob.mean(), prog_bar=True)
+        self.log("train/nll", nll, prog_bar=True)
+        self.log("train/entropy", entropy, prog_bar=True)
+        self.log("train/lr", self.optimizers().param_groups[0]["lr"], prog_bar=True)
+        self.log("train/loss3", loss3, prog_bar=True)
+        self.log(
+            "train/ale",
+            y_pred.maximum_a_posteriori().entropy()[ctrl_mask].mean(),
+            prog_bar=True,
+        )
+        self.log("train/nu", y_pred.nu[ctrl_mask].mean(), prog_bar=True)
+        self.log("train/pesudo_e_distance", pesudo_e_distance.mean(), prog_bar=True)
 
-        # Final combined loss
-        return loss + self.hparams.lam2 * loss3 - self.hparams.lam3 * loss4
+        return (
+            loss + self.lam2 * loss3 - self.lam3 * loss4
+        )
 
     def validation_step(self, batch: Batch, _batch_idx: int) -> None:
-        """Performs a single validation step."""
-        step_outputs = self._shared_step(batch)
-        y_pred = step_outputs["y_pred"]
 
-        self.log_dict({
-            "val/loss": step_outputs["loss"],
-            "val/log_prob": step_outputs["log_prob"].mean(),
-            "val/nll": step_outputs["nll"],
-            "val/entropy": step_outputs["entropy"],
-            "val/nu": y_pred.nu.mean(),
-            "val/aleatoric": y_pred.maximum_a_posteriori().entropy().mean(),
-        }, prog_bar=True)
+        # Compute the loss
+        y_pred, log_prob = self.model(batch)
 
-    def test_step(self, batch: Batch, _batch_idx: int, dataloader_idx: int = 0) -> Tuple:
-        """Performs a single test step."""
-        step_outputs = self._shared_step(batch)
-        y_pred, log_prob = step_outputs["y_pred"], step_outputs["log_prob"]
-        ctrl_mask = step_outputs["ctrl_mask"]
-        
-        self.log_dict({
-            "test/loss": step_outputs["loss"],
-            "test/nll": step_outputs["nll"],
-            "test/entropy": step_outputs["entropy"],
-        })
-        
-        # Reconstruct predictions and true values
+        ctrl_mask = [p != [-1] for p in batch.pert_idx]
+        loss, nll, entropy = self.loss.forward(
+            y_pred, batch.y_pca, train_mask=ctrl_mask
+        )
+
+        # Document the loss and log probability
+        self.log("val/loss", loss, prog_bar=True)
+        self.log("val/log_prob", log_prob.mean(), prog_bar=True)
+        self.log("val/nll", nll, prog_bar=True)
+        self.log("val/entropy", entropy, prog_bar=True)
+        self.log("val/nu", y_pred.nu.mean(), prog_bar=True)
+        self.log(
+            "val/ale", y_pred.maximum_a_posteriori().entropy().mean(), prog_bar=True
+        )
+
+    def test_step(self, batch: Batch, _batch_idx: int, dataloader_idx: int = 0) -> None:
+
+        # Compute the loss
+        y_pred, log_prob = self.model(batch)
+
+        ctrl_mask = [p != [-1] for p in batch.pert_idx]
+        loss, nll, entropy = self.loss.forward(
+            y_pred, batch.y_pca, train_mask=ctrl_mask
+        )
+
         y_recon = self.reconstruct_data(y_pred.maximum_a_posteriori().loc)
         y_true = self.reconstruct_data(batch.y_pca)
 
-        # Filter out control samples for metric calculation
-        y_recon_filtered = y_recon[ctrl_mask]
-        y_true_filtered = y_true[ctrl_mask]
+        # Document the loss and log probability
+        self.log("test/loss", loss, prog_bar=True)
+        self.log("test/log_prob", log_prob.mean(), prog_bar=True)
+        self.log("test/nll", nll, prog_bar=True)
+        self.log("test/entropy", entropy, prog_bar=True)
+
+        ctrl_mask = [p != [-1] for p in batch.pert_idx]
+        # Filter ctrl
+        y_recon = y_recon[ctrl_mask]
+        y_true = y_true[ctrl_mask]
         pert_idx_list = [p for p in batch.pert_idx if p != [-1]]
-        
+        # Filter no numpy.array
         de_idx = [item for item in batch.de_idx if isinstance(item, np.ndarray)]
-        y_recon_de, y_true_de = self._get_de_genes(de_idx, y_recon_filtered, y_true_filtered)
+        y_recon_de, y_true_de = self._get_de(de_idx, pert_idx_list, y_recon, y_true)
 
         return (
-            self._calculate_uncertainty(y_pred, log_prob=log_prob),
+            self._calculate_unc(y_pred, log_prob=log_prob),
             batch.pert,
-            (y_recon_filtered, y_true_filtered, y_recon_de, y_true_de),
+            # unpack self._get_de output
+            (y_recon, y_true, y_recon_de, y_true_de, y_pred.maximum_a_posteriori().loc),
         )
 
-    def _get_de_genes(self, de_idx: List[np.ndarray], y_pred: torch.Tensor, y_true: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
-        """Extracts values for differentially expressed (DE) genes using provided indices."""
-        # This function handles cases where de_idx might be a ragged list of arrays.
-        # For simplicity, this refactored version assumes a uniform number of DE genes per batch.
-        # The original complex logic for handling multiple shapes is preserved below for reference.
-        try:
-            de_indices = torch.from_numpy(np.stack(de_idx)).to(y_true.device)
-            row_idx = torch.arange(de_indices.shape[0], device=y_true.device).unsqueeze(1)
-            y_pred_de = y_pred[row_idx, de_indices]
-            y_true_de = y_true[row_idx, de_indices]
-            return y_pred_de, y_true_de
-        except (ValueError, TypeError, RuntimeError):
-            # Fallback for ragged arrays: process each sample individually
-            preds_de = [pred[idx] for pred, idx in zip(y_pred, de_idx)]
-            trues_de = [true[idx] for true, idx in zip(y_true, de_idx)]
-            # Note: This might return lists of tensors, which could break downstream metrics.
-            # The assumption is that downstream code can handle this or that data is uniform.
-            return torch.cat(preds_de), torch.cat(trues_de)
+    def _get_de(self, de_idx, pert_idx_list, y_pred, y_true) -> torch.Tensor:
+        de_shape = [de_idx[i].shape[0] for i in range(len(de_idx))]
+        de_idx_num = list(set(de_shape))
+        if len(de_idx_num) > 1:
+            for num in de_idx_num:
+                pert_idx_list_temp = []
+                predicted_original_temp = []
+                original_y_temp = []
 
+                for i in range(len(de_idx)):
+                    if de_idx[i].shape[0] == num:
+                        pert_idx_list_temp.append(pert_idx_list[i])
+                        predicted_original_temp.append(y_pred[i][de_idx[i]])
+                        original_y_temp.append(y_true[i][de_idx[i]])
 
-    @torch.no_grad()
-    def _calculate_uncertainty(self, y_pred: D.Posterior, log_prob: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
-        """Calculates epistemic and aleatoric confidence from the model's output."""
-        # Epistemic confidence is derived from the evidence (scaled log_prob)
-        log_evidence = self.model.scaler(log_prob)
-        evidence = log_evidence.exp()
-        epistemic_conf = evidence # A higher evidence means lower epistemic uncertainty
+                predicted_original_temp = torch.stack(predicted_original_temp)
+                original_y_temp = torch.stack(original_y_temp)
+        else:
+            de_idx = torch.from_numpy(np.array(de_idx)).to(
+                y_true.device
+            )  # (batch_size, gene_num)
+            row_idx = torch.arange(de_idx.shape[0]).view(-1, 1).to(y_true.device)
+            predicted_original_temp = y_pred[row_idx, de_idx]
+            original_y_temp = y_true[row_idx, de_idx]
+        return predicted_original_temp, original_y_temp
 
-        # Aleatoric confidence is the negative entropy of the predictive distribution
+    def _calculate_unc(
+        self, y_pred: D.Posterior, log_prob: torch.Tensor, pert_type: int = None
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        # Epistemic confidence
+        epistemic_conf = log_prob
+        log_evidence = self.model.scaler.forward(log_prob)
+        evidence = log_evidence.exp()  # (0, +inf)  # 1
+        prior_evidence = 1
+        prior_proportion = prior_evidence / (prior_evidence + evidence)
+        evidence_proportion = 1 - prior_proportion
+        epistemic_conf = 10 * evidence_proportion + 10  # (N, 2N)
+
+        # Aleatoric confidence (from negative uncertainty)
         aleatoric_conf = -y_pred.maximum_a_posteriori().entropy()
-        
-        return epistemic_conf, aleatoric_conf
 
-    def _get_embeddings(self, batch: Batch) -> np.ndarray:
-        """Utility function to get the encoder's latent representations for a batch."""
-        z = self.model._encode(batch)
-        return z.detach().cpu().numpy()
+        return epistemic_conf, aleatoric_conf
