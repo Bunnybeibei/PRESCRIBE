@@ -1,0 +1,9 @@
+wandb==0.19.1
+scanpy==1.10.2
+lightning==2.4.0
+scperturb
+dcor
+torch_geometric==2.5.3
+scikit-misc
+transformers==4.47.1
+tensorboard==2.20.0
