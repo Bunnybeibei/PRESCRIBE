@@ -16,6 +16,7 @@ When a model makes a prediction, uncertainty can arise from two main places:
 2.  **Model Uncertainty:** The model's "unfamiliarity" when it sees data that's different from what it was trained on.
 
 **PRESCRIBE** is a framework designed to capture **both** types of uncertainty, rolling them into a single, unified score. This way, you know exactly when to trust a prediction and when to take it with a grain of salt.
+<img width="2000" height="1256" alt="image" src="https://github.com/user-attachments/assets/12162679-2934-4398-959b-594d0e2cc676" />
 
 Here's our model pipeline:
 
@@ -162,6 +163,19 @@ A few things to keep in mind as you use PRESCRIBE:
   * **Keep Your Decoder Simple:** We intentionally use a simple (weak) linear decoder. This is a feature, not a bug\! It forces the model to learn a rich, meaningful structure in the latent space, which is crucial for our uncertainty estimation to work correctly.
   * **Working with Count Data?** If you're using raw count data (often modeled with a Negative Binomial distribution), you might get better results by replacing standard PCA with a learned encoder from a model like [*scVI*](https://docs.scvi-tools.org/en/stable/tutorials/notebooks/quick_start/api_overview.html). You can then run PRESCRIBE on that latent space.
 
+---
+## ✍️ Citing PRESCRIBE
+```bibtex
+@misc{cheng2025prescribepredictingsinglecellresponses, 
+   title={PRESCRIBE: Predicting Single-Cell Responses with Bayesian Estimation},  
+   author={Jiabei Cheng and Changxi Chi and Jingbo Zhou and Hongyi Xin and Jun Xia}, 
+   year={2025}, 
+   eprint={2510.07964}, 
+   archivePrefix={arXiv}, 
+   primaryClass={cs.LG}, 
+   url={[https://arxiv.org/abs/2510.07964](https://arxiv.org/abs/2510.07964)},  
+}
+```
 -----
 
 ## 🙏 Acknowledgements & Community
@@ -169,3 +183,5 @@ A few things to keep in mind as you use PRESCRIBE:
 We stand on the shoulders of giants. Our deepest gratitude goes to the authors of [*NatPN*](https://github.com/borchero/natural-posterior-network) and [*GEARS*](https://github.com/snap-stanford/GEARS). Their excellent, open-source work was foundational to this project.
 
 Have questions, ideas, or found a bug? Don't hesitate to **open an issue**\! We believe that open discussion and collaboration are what drive science forward. 😉
+
+

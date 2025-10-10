@@ -25,7 +25,6 @@ from src.nn.flow import MixFlow
 from src.nn.output import MultiNormalOutput
 from utils import (
     cacluate_confusion_matrix,
-    calculate_ece,
     str2bool,
 )
 from gears.inference import compute_metrics, deeper_analysis

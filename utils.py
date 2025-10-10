@@ -36,56 +36,6 @@ from torch_geometric.utils import k_hop_subgraph
 # 2. Functions
 # =============================================================================
 
-def calculate_ece(
-    accuracy: np.ndarray, confidence: np.ndarray, num_bins: int = 5
-) -> float:
-    """
-    Calculates a variant of the Expected Calibration Error (ECE) based on percentiles.
-
-    This function bins samples by confidence to ensure each bin has a roughly equal
-    number of samples, then compares the empirical cumulative distribution of accuracy
-    to a theoretical uniform distribution.
-
-    Args:
-        accuracy: A boolean or 0/1 array indicating if each prediction was accurate.
-        confidence: An array of prediction confidence scores, used for binning.
-        num_bins: The number of bins to use.
-
-    Returns:
-        The square root of the calibration error (analogous to an RMSE).
-    """
-    if len(accuracy) != len(confidence):
-        raise ValueError("Length of accuracy and confidence arrays must be the same.")
-    if len(accuracy) == 0:
-        return 0.0
-
-    # Sort by confidence
-    sorted_indices = np.argsort(confidence)
-    accuracy_sorted = accuracy[sorted_indices]
-    confidence_sorted = confidence[sorted_indices]
-
-    # Define bin edges using percentiles for equal-sized bins
-    bin_edges = np.percentile(confidence_sorted, np.linspace(0, 100, num_bins + 1))
-    
-    # Use np.digitize for robust and efficient bin assignment
-    bin_indices = np.digitize(confidence_sorted, bin_edges, right=False)
-    bin_indices[bin_indices > num_bins] = num_bins
-    bin_indices[bin_indices == 0] = 1
-
-    ece_sq_sum = 0.0
-    for i in range(1, num_bins + 1):
-        in_bin_mask = (bin_indices == i)
-        if not np.any(in_bin_mask):
-            continue
-
-        bin_accuracy = np.mean(accuracy_sorted[in_bin_mask])
-        estimated_percentile = np.mean(accuracy_sorted < bin_accuracy)
-        expected_percentile = i / num_bins
-        
-        ece_sq_sum += (estimated_percentile - expected_percentile) ** 2
-        
-    return np.sqrt(ece_sq_sum)
-
 
 def cacluate_confusion_matrix(
     data: pd.DataFrame,
