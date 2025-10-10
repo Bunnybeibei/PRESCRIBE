@@ -37,7 +37,7 @@ def setup_environment():
     os.environ["CUDA_LAUNCH_BLOCKING"] = "1"
     os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
     os.environ["WANDB_MODE"] = "offline"  # Set wandb to offline mode
-    setproctitle.setproctitle("main.py")
+    setproctitle.setproctitle("train.py")
 
 # --- Helper Functions for train_model ---
 
